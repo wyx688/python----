@@ -1,0 +1,4 @@
+# SQLite 与 Tkinter 随标准版 Python 提供。
+# Excel 导出与可选 MySQL 模式使用以下依赖。
+openpyxl>=3.1.5,<4
+PyMySQL>=1.1.1,<2
