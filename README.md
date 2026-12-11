@@ -1,10 +1,10 @@
 # 学生成绩管理系统
 
-Python 3.10+ / Tkinter / SQLite，支持可选 MySQL。包含教师注册登录、成绩增删改查、搜索排序、统计、Excel/CSV 导出。
+Python 3.10+ / Tkinter / SQLite，支持可选 MySQL。包含教师注册登录、成绩增删改查、搜索排序、统计、Excel/CSV 导出，以及在窗口里直接拖入 Excel/CSV 批量导入、双击学生查看“学生信息系统”详情页。
 
 ## 运行
 
-在 PyCharm 中选择电脑上现有的 Python 解释器，运行 `main.py`；也可在项目目录执行：
+双击 `start.bat` 即可启动。脚本会在项目目录查找 Python；也可以在 PyCharm 中选择电脑上现有的 Python 解释器运行 `main.py`，或在项目目录执行：
 
 ```powershell
 python main.py
@@ -16,12 +16,15 @@ python main.py
 python -m pip install -r requirements.txt
 ```
 
+`tkinterdnd2` 只在想用“把文件拖进窗口”这一种导入方式时才需要，没装也能用「导入 Excel」按钮；程序启动时自动探测，缺了就把拖放功能关掉。
+
 Python 需包含 Tkinter。默认使用 `data/student_scores.db`，无需配置 MySQL。本次保留原数据库及教师账号；没有预设公开账号，老师也可自行注册，密码至少 6 位。成绩表当前为空，可手动添加演示记录。
 
 ## 文件结构
 
 ```text
 main.py                    程序入口
+start.bat                  Windows 双击启动
 requirements.txt           第三方依赖
 README.md                  运行说明与代码讲解
 data/student_scores.db     原有本地数据库
@@ -33,15 +36,19 @@ score_app/
     repositories.py        SQL 与增删改查
     services.py            注册登录、成绩业务、统计
     exporters.py           Excel/CSV 导出
+    importers.py           Excel/CSV 解析、表头识别、逐行校验
     app.py                 主窗口、模块组装、页面切换
     ui/
         __init__.py        界面子包标记
         theme.py           配色、字体、控件样式
+        dnd.py             拖放能力探测与文件路径解析
         auth_view.py       注册、登录页面
         dashboard.py       成绩管理页面
+        import_dialog.py   导入预览、问题行、跳过/覆盖
+        student_info.py    学生信息系统（详情窗口）
 ```
 
-不附带 Python 运行环境、启动辅助工具、测试目录、原始资料副本和示例数据导入模块。模块划分仍保留，避免将数据库、验证和界面挤进同一个大文件。
+`screenshots/` 里是界面截图（主界面、导入预览、问题行、学生信息系统），可用于作业文档。不附带 Python 运行环境、测试目录和原始资料副本。`start.bat` 只是方便 Windows 双击启动的简短脚本；模块划分仍保留，避免将数据库、验证和界面挤进同一个大文件。
 
 运行后出现的 `__pycache__` 是 Python 自动缓存，`data/app.log` 是错误日志，可不随作业提交。不要删除 `student_scores.db`，否则会丢失本地账号和成绩。
 
@@ -140,6 +147,22 @@ with self.connect() as connection:
 ## 8. exporters.py：导出文件
 
 CSV 使用标准库 `csv`，采用 `utf-8-sig` 编码方便识别中文。Excel 使用 `openpyxl`，设置表头颜色、列宽、两位小数、冻结窗格和筛选表格。导出遵循当前筛选和排序，Excel 学号按文本保存，可保留前导 0。CSV 直接用 Excel 打开时可能自动转换学号，需保留前导 0 时优先使用 Excel 格式。
+
+## 9. importers.py：把表格文件变成 Student
+
+`parse_file(path)` 用 `openpyxl`（xlsx/xlsm，`read_only=True`）或标准库 `csv`（csv）把文件读成二维表，先在前 20 行里找“同时含学号和姓名”的那一行当表头，再按别名映射列：学号／学籍号／编号、姓名／名字、院系／学院／系别、课程成绩、考试平均分、教师评分、综合测评总分。缺列按 0 分，越界分数（负分或大于 100）、文件内重复学号会变成 `RowIssue(row, message)` 记进“问题行”，不会中断整次导入。
+
+一次性导入的 `ImportBatch` 只负责“文件里有什么”，不碰数据库；怎么写进库仍由业务层的 `ScoreService.import_students(batch, overwrite=...)` 决定，因此解析和入库可以分别测试。
+
+## 10. ui/dnd.py 与 ui/import_dialog.py：拖进来、先看一眼
+
+`dnd.py` 在导入时探测 `tkinterdnd2`：装了就返回 `TkinterDnD.Tk` 作为根窗口类，并把拖放事件里的文件路径解析成列表；没装就把 `ENABLED` 设为 False，界面自动隐藏拖放提示。`dashboard.py` 递归给整页控件注册拖放目标，所以拖到表格、空白处、输入框都能触发。
+
+拖入或点「导入 Excel」后先弹出 `ImportDialog`：上半部是数据预览（学号、姓名、院系、三项分、总分），第二个页签是问题行，底部可选“学号已存在时跳过或覆盖原记录”，确认后才真正写库，写完由主窗口统一刷新并汇报“新增几条、跳过几条、几条不合法”。
+
+## 11. ui/student_info.py：学生信息系统
+
+双击表格任意一行（或选中后点「基本信息」）会打开独立窗口：顶部是姓名首字做的头像和学号院系，下面依次是基本信息、成绩构成（三项分数条形图）、综合评价（大号总分、等级徽章、班级排名和与平均分的差距）。`step(±1)` 按综合测评总分排名前后翻页；`_fit()` 按内容高度定窗口大小，避免小屏裁掉最后一张卡片。
 
 ## 用一次新增操作串起来
 

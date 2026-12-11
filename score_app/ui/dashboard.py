@@ -5,7 +5,11 @@ from tkinter import filedialog, messagebox, ttk
 
 from ..config import FIELDS
 from ..exporters import export_scores
+from ..importers import accepts, parse_file
 from ..models import ValidationError
+from .dnd import DND_FILES, ENABLED as DND_ENABLED, dropped_paths
+from .import_dialog import ImportDialog
+from .student_info import StudentInfoWindow
 from .theme import FONT, NAVY, PRIMARY, WHITE
 
 
@@ -76,6 +80,8 @@ class Dashboard(ttk.Frame):
         ttk.Label(footer, textvariable=self.status, style="Muted.TLabel", font=(FONT, 9)).pack(side="left")
         ttk.Label(footer, text=database_label, style="Muted.TLabel", font=(FONT, 9)).pack(side="right")
         self.refresh()
+        # 界面建好后再注册拖放，子控件这时才存在。
+        self._register_drop_targets(self)
 
     def _build_form(self, parent):
         wrapper = ttk.Frame(parent, style="Card.TFrame", width=292)
@@ -136,11 +142,13 @@ class Dashboard(ttk.Frame):
         panel = ttk.Frame(parent, style="Card.TFrame", padding=20)
         panel.grid(row=0, column=1, sticky="nsew")
         panel.columnconfigure(0, weight=1)
-        panel.rowconfigure(3, weight=1)
+        panel.rowconfigure(4, weight=1)
         header = ttk.Frame(panel, style="Card.TFrame")
         header.grid(row=0, column=0, sticky="ew")
         ttk.Label(header, text="成绩列表", style="Section.TLabel").pack(side="left")
         ttk.Button(header, text="导出当前列表", command=self.export).pack(side="right")
+        ttk.Button(header, text="导入 Excel", command=self.choose_file).pack(side="right", padx=(0, 8))
+        ttk.Button(header, text="基本信息", command=self.show_info).pack(side="right", padx=(0, 8))
 
         toolbar = ttk.Frame(panel, style="Card.TFrame")
         toolbar.grid(row=1, column=0, sticky="ew", pady=(17, 10))
@@ -150,10 +158,11 @@ class Dashboard(ttk.Frame):
         self.search_entry.bind("<Return>", lambda _event: self.refresh())
         ttk.Button(toolbar, text="搜索", style="Primary.TButton", command=self.refresh).grid(row=0, column=1, padx=(0, 8))
         ttk.Button(toolbar, text="重置", command=self.reset_search).grid(row=0, column=2)
-        ttk.Label(panel, text="按学号、姓名或院系搜索；点击表头排序，选择记录进行编辑。",
-                  style="CardMuted.TLabel").grid(row=2, column=0, sticky="w", pady=(0, 14))
+        self._build_drop_banner(panel, 2)
+        ttk.Label(panel, text="按学号、姓名或院系搜索；点击表头排序，选中记录编辑，双击行查看学生信息。",
+                  style="CardMuted.TLabel").grid(row=3, column=0, sticky="w", pady=(0, 14))
         container = ttk.Frame(panel, style="Card.TFrame")
-        container.grid(row=3, column=0, sticky="nsew")
+        container.grid(row=4, column=0, sticky="nsew")
         container.columnconfigure(0, weight=1)
         container.rowconfigure(0, weight=1)
         self.tree = ttk.Treeview(container, columns=[field for field, _ in FIELDS], show="headings", selectmode="browse")
@@ -169,10 +178,116 @@ class Dashboard(ttk.Frame):
         horizontal.grid(row=1, column=0, sticky="ew")
         self.tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
         self.tree.bind("<<TreeviewSelect>>", self.select_student)
-        self.empty_label = ttk.Label(container, text="暂无成绩记录\n\n在左侧添加学生，或调整搜索条件。",
+        self.tree.bind("<Double-1>", self._on_row_double_click)
+        self.empty_label = ttk.Label(container, text="暂无成绩记录\n\n在左侧添加学生，把 Excel 拖进来，或调整搜索条件。",
                                      style="CardMuted.TLabel", justify="center")
         self.count_label = ttk.Label(panel, text="", style="CardMuted.TLabel")
-        self.count_label.grid(row=4, column=0, sticky="w", pady=(12, 0))
+        self.count_label.grid(row=5, column=0, sticky="w", pady=(12, 0))
+
+    # ---------- 表格批量导入：拖放 + 按钮 ----------
+
+    def _build_drop_banner(self, parent, row):
+        """常驻提示条；拖入文件时整条会高亮。"""
+        self.drop_banner = tk.Frame(parent, bg="#F2F6FF", highlightthickness=1,
+                                    highlightbackground="#C9D8FF")
+        self.drop_banner.grid(row=row, column=0, sticky="ew", pady=(0, 10))
+        self.drop_label = tk.Label(self.drop_banner, anchor="w", padx=12, pady=9,
+                                   bg="#F2F6FF", fg="#3C5AA6", font=(FONT, 9))
+        self.drop_label.pack(fill="x")
+        self._paint_drop_banner(hover=False)
+
+    def _paint_drop_banner(self, hover):
+        """hover=True 表示文件正悬停在窗口上。"""
+        if hover:
+            self.drop_banner.configure(bg="#E3ECFF", highlightbackground=PRIMARY)
+            self.drop_label.configure(bg="#E3ECFF", fg=PRIMARY, text="松开鼠标，导入这个文件")
+            return
+        self.drop_banner.configure(bg="#F2F6FF", highlightbackground="#C9D8FF")
+        hint = ("⇩  把 Excel / CSV 文件拖到窗口任意位置即可导入；也可以点「导入 Excel」选择文件"
+                if DND_ENABLED else
+                "当前环境未启用拖放；请点「导入 Excel」选择文件（安装 tkinterdnd2 后可拖入）")
+        self.drop_label.configure(bg="#F2F6FF", fg="#3C5AA6", text=hint)
+
+    def _register_drop_targets(self, widget):
+        """递归注册拖放目标，让表格、按钮上也都能接收拖入的文件。"""
+        if not DND_ENABLED:
+            return
+        try:
+            widget.drop_target_register(DND_FILES)
+            widget.dnd_bind("<<Drop>>", self._on_drop)
+            widget.dnd_bind("<<DropEnter>>", self._on_drag_enter)
+            widget.dnd_bind("<<DropLeave>>", self._on_drag_leave)
+        except Exception:
+            pass
+        for child in widget.winfo_children():
+            self._register_drop_targets(child)
+
+    def _on_drag_enter(self, _event=None):
+        self._paint_drop_banner(hover=True)
+        return "copy"
+
+    def _on_drag_leave(self, _event=None):
+        self._paint_drop_banner(hover=False)
+
+    def _on_drop(self, event):
+        """拖放回调：取第一个受支持的文件交给 import_file。"""
+        self._paint_drop_banner(hover=False)
+        paths = dropped_paths(self, event.data)
+        target = next((path for path in paths if accepts(path)), None)
+        if target is None:
+            self.handle_error(ValidationError("只支持 .xlsx / .xlsm / .csv 文件；老式 .xls 请先另存为 .xlsx。"))
+            return
+        self.import_file(target)
+        return getattr(event, "action", "copy")
+
+    def choose_file(self):
+        """按钮入口：打开文件选择框。"""
+        path = filedialog.askopenfilename(
+            parent=self, title="选择要导入的成绩表",
+            filetypes=[("Excel / CSV", "*.xlsx *.xlsm *.csv"), ("Excel 工作簿", "*.xlsx *.xlsm"),
+                       ("CSV 表格", "*.csv"), ("全部文件", "*.*")],
+        )
+        if path:
+            self.import_file(path)
+
+    def import_file(self, path):
+        """解析文件后先弹预览，确认之后才写数据库。"""
+        try:
+            batch = parse_file(path)
+        except Exception as error:
+            self.handle_error(error)
+            return
+        ImportDialog(self, batch, self.service, self.handle_error, self._after_import)
+
+    def _after_import(self, stats):
+        """预览窗口确认导入后回到这里：刷新列表并汇报结果。"""
+        self.search_value.set("")
+        self.refresh()
+        parts = [f"新增 {stats['added']} 条"]
+        if stats.get("updated"):
+            parts.append(f"覆盖 {stats['updated']} 条")
+        if stats.get("skipped"):
+            parts.append(f"跳过 {stats['skipped']} 条（学号已存在）")
+        if stats.get("issues"):
+            parts.append(f"未导入 {len(stats['issues'])} 条（数据不合法）")
+        summary = "，".join(parts)
+        self.status.set("导入完成：" + summary)
+        messagebox.showinfo("导入完成", summary + "。", parent=self)
+
+    # ---------- 学生信息系统 ----------
+
+    def _on_row_double_click(self, event):
+        """双击数据行打开信息卡；双击表头或空白处不响应。"""
+        if self.tree.identify_row(event.y):
+            self.show_info()
+
+    def show_info(self):
+        selection = self.tree.selection()
+        student_no = selection[0] if selection else self.selected_no
+        if not student_no:
+            messagebox.showinfo("学生信息", "请先在右侧列表点击一名学生，或双击该行。", parent=self)
+            return
+        StudentInfoWindow(self, self.service, student_no, self.handle_error)
 
     def _values(self):
         return {field: variable.get() for field, variable in self.form_values.items()}

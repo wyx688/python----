@@ -4,13 +4,13 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
-
+# 学生的提交模块写完后，要存到数据库里，这里写数据库的相关配置
 class Database:
     def __init__(self, backend="sqlite", path=None, **options):
         self.backend = backend
         self.path = Path(path) if path else None
         self.options = options
-
+    """上下文管理器"""
     @contextmanager
     def connect(self):
         """供 with 使用：正常完成提交，发生异常回滚，最后关闭连接。"""
@@ -48,6 +48,7 @@ class Database:
                 cursor.close()
 
     def initialize(self):
+        """初始化数据库，创建表。"""
         # 兼容原项目的 student_sore、teacher_login 表名及列名。
         statements = (
             """CREATE TABLE IF NOT EXISTS student_sore (

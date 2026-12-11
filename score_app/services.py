@@ -1,4 +1,6 @@
-"""业务规则：账户验证、成绩操作与统计，不依赖 Tkinter。"""
+"""与tk界面无关，专注于业务逻辑和数据处理。"""
+"""底层逻辑的改写，避免直接保存明文密码，使用哈希和盐。"""
+
 
 import hashlib
 import hmac
@@ -6,7 +8,9 @@ import secrets
 
 from .models import Student, ValidationError
 
+# 之前提到过的Hash算法和盐的使用，确保密码安全存储。
 
+#加盐。
 def hash_password(password):
     """每个密码生成随机盐和哈希，避免直接保存新密码明文。"""
     salt = secrets.token_hex(16)
@@ -14,7 +18,7 @@ def hash_password(password):
     digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), iterations)
     return f"pbkdf2_sha256${iterations}${salt}${digest.hex()}"
 
-
+# 验证密码。（去盐）
 def verify_password(password, encoded):
     """用已保存的盐重新计算输入密码的哈希，并进行比较。"""
     try:
@@ -35,6 +39,7 @@ class AuthService:
     def __init__(self, repository):
         self.repository = repository
 
+    # 注册
     def register(self, username, password, confirmation):
         username = username.strip()
         if not username or len(username) > 20:
@@ -48,6 +53,7 @@ class AuthService:
         self.repository.add(username, hash_password(password))
         return username
 
+    # 登录
     def login(self, username, password):
         username = username.strip()
         if not username or not password:
@@ -67,6 +73,7 @@ class AuthService:
             raise ValidationError("账号或密码不正确。")
         return username
 
+"""建立一个黑箱，界面只需要调用服务类的接口，不需要知道内部实现细节。"""
 
 class ScoreService:
     """协调输入校验和数据库操作，界面无需知道 SQL 怎么写。"""
@@ -92,6 +99,53 @@ class ScoreService:
 
     def delete(self, student_no):
         self.repository.delete(student_no)
+
+    def import_students(self, batch, overwrite=False):
+        """把解析好的批次写进数据库：学号已存在的按 overwrite 覆盖或跳过。
+
+        先查一次现有学号，再分两批集中写入，避免逐条查询、逐条提交。
+        """
+        existing = {student.student_no for student in self.repository.search("")}
+        additions, replacements, skipped = [], [], []
+        for student in batch.students:
+            if student.student_no in existing:
+                if overwrite:
+                    replacements.append(student)
+                else:
+                    skipped.append(student)
+            else:
+                additions.append(student)
+                existing.add(student.student_no)
+        if additions:
+            self.repository.add_many(additions)
+        if replacements:
+            self.repository.update_many(replacements)
+        return {
+            "added": len(additions),
+            "updated": len(replacements),
+            "skipped": len(skipped),
+            "issues": list(batch.issues),
+            "notes": list(batch.notes),
+            "skipped_numbers": [student.student_no for student in skipped],
+        }
+
+    def profile(self, student_no):
+        """汇总某个学生的基本信息、等级与班级排名，供“学生信息系统”窗口使用。"""
+        students = self.repository.search("")
+        target = next((student for student in students if student.student_no == student_no), None)
+        if target is None:
+            raise ValidationError("该学生的记录已不存在，请刷新列表。")
+        ordered = sorted(students, key=lambda student: (-student.total_score, student.student_no))
+        average = sum(student.total_score for student in students) / len(students)
+        return {
+            "student": target,
+            "rank": ordered.index(target) + 1,
+            "count": len(students),
+            "average": average,
+            "delta": target.total_score - average,
+            "level": target.level,
+            "ordered_numbers": [student.student_no for student in ordered],
+        }
 
     @staticmethod
     def statistics(students):

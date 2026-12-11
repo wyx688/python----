@@ -1,7 +1,6 @@
 """组装依赖、管理页面切换与统一错误提示。"""
 
 import logging
-import tkinter as tk
 from tkinter import messagebox
 
 from .config import APP_TITLE
@@ -10,11 +9,16 @@ from .repositories import StudentRepository, TeacherRepository
 from .services import AuthService, ScoreService
 from .ui.auth_view import AuthView
 from .ui.dashboard import Dashboard
+from .ui.dnd import ROOT_CLASS
 from .ui.theme import setup_theme
 
 
-class ScoreApplication(tk.Tk):
-    """主窗口负责连接各模块，在登录页与成绩页之间切换。"""
+class ScoreApplication(ROOT_CLASS):
+    """主窗口负责连接各模块，在登录页与成绩页之间切换。
+
+    基类由 ui/dnd.py 决定：装了 tkinterdnd2 就继承 TkinterDnD.Tk，
+    这样成绩页才能接收从资源管理器拖进来的 Excel 文件。
+    """
 
     def __init__(self, database):
         super().__init__()

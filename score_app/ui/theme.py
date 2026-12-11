@@ -44,6 +44,11 @@ def setup_theme(root):
                     padding=(8, 12), font=(FONT, 9, "bold"), relief="flat")
     style.map("Treeview", background=[("selected", "#DFE9FF")], foreground=[("selected", "#173D8E")])
     style.map("Treeview.Heading", background=[("active", "#DFE9FF")])
+    style.configure("TNotebook", background=WHITE, borderwidth=0, tabmargins=(0, 0, 0, 0))
+    style.configure("TNotebook.Tab", background="#EFF3FA", foreground="#52627B",
+                    padding=(16, 8), font=(FONT, 9, "bold"), borderwidth=0)
+    style.map("TNotebook.Tab", background=[("selected", WHITE)],
+              foreground=[("selected", PRIMARY)], expand=[("selected", (0, 0, 0, 1))])
     style.configure("TSeparator", background=BORDER)
     style.configure("Vertical.TScrollbar", background="#CBD5E5", troughcolor=WHITE,
                     bordercolor=WHITE, arrowcolor=MUTED)
